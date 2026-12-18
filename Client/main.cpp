@@ -16,6 +16,44 @@
 
 int MyID = 0;   // set when the server welcomes us
 
+// Wraps Data into a packet and sends it to the server
+bool send_packet(SOCKET Server, const char ID[], const char Data[])
+{
+    char Packet[MAX_BUFFER_SIZE];
+    int Length = packet_encode(Packet, MAX_BUFFER_SIZE, ID, Data, (int)strlen(Data));
+    if (Length < 0) return false;
+    return send(Server, Packet, Length, 0) != SOCKET_ERROR;
+}
+
+// Turns what the user typed into a packet. Returns false if sending failed.
+bool handle_input(SOCKET Server, const char Input[])
+{
+    // Anything that doesn't start with / is a chat message
+    if (Input[0] != '/')
+    {
+        char Data[MAX_BUFFER_SIZE] = "";
+        packet_add_data(Data, "MSG", Input);
+        return send_packet(Server, "CHAT", Data);
+    }
+
+    // The command is everything before the first space
+    std::string Command = Input;
+    Command = Command.substr(0, Command.find(' '));
+
+    // _stricmp ignores upper and lower case, so /LIST works too
+    if (_stricmp(Command.c_str(), "/list") == 0 || _stricmp(Command.c_str(), "/l") == 0)
+    {
+        return send_packet(Server, "USERLIST", "");
+    }
+    if (_stricmp(Command.c_str(), "/help") == 0 || _stricmp(Command.c_str(), "/h") == 0)
+    {
+        return send_packet(Server, "HELP", "");
+    }
+
+    printf(" Unknown command. Type /help to see the commands.\n[%d]> ", MyID);
+    return true;
+}
+
 // Prints a packet from the server
 void handle_packet(const char Packet[])
 {
@@ -58,6 +96,23 @@ void handle_packet(const char Packet[])
             snprintf(Name, sizeof(Name), "ID%d", i);
             printf(" [%d] is here.\n", packet_parser_data(Data, Name));
         }
+    }
+    else if (strcmp(ID, "USERLIST") == 0)
+    {
+        int Count = packet_parser_data(Data, "COUNT");
+        printf("\n*** Connected session ID ***\n");
+        for (int i = 1; i <= Count; i++)
+        {
+            char Name[16];
+            snprintf(Name, sizeof(Name), "ID%d", i);
+            printf("    [%d]\n", packet_parser_data(Data, Name));
+        }
+        printf("*** End of list ***\n");
+    }
+    else if (strcmp(ID, "HELP") == 0)
+    {
+        packet_parser_data(Data, "MSG", Text, TextSize);
+        printf("\n%s\n", Text);
     }
 }
 
@@ -119,24 +174,18 @@ int main()
 
             if (Key == '\n' || Key == '\r')
             {
-                // Enter pressed: build a CHAT packet and send it
+                // Enter pressed: work out what was typed and send it
                 putchar('\n');
                 Message[MessageLen] = '\0';
+                MessageLen = 0;
 
-                char Data[MAX_BUFFER_SIZE] = "";
-                char Packet[MAX_BUFFER_SIZE];
-                packet_add_data(Data, "MSG", Message);
-                int PacketLength = packet_encode(Packet, MAX_BUFFER_SIZE, "CHAT", Data, (int)strlen(Data));
-
-                Return = send(ConnectSocket, Packet, PacketLength, 0);
-                if (Return == SOCKET_ERROR)
+                if (!handle_input(ConnectSocket, Message))
                 {
                     printf("send failed: %d\n", WSAGetLastError());
                     closesocket(ConnectSocket);
                     WSACleanup();
                     return 1;
                 }
-                MessageLen = 0;
             }
             else if (MessageLen < MAX_TYPING)
             {

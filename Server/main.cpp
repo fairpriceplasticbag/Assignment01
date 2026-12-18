@@ -38,6 +38,31 @@ void broadcast_packet(const fd_set& ReadFds, SOCKET ServerSocket, const char ID[
     }
 }
 
+// Writes COUNT=2 ID1=156 ID2=160 into Data, optionally skipping one client.
+// Returns how many clients were listed.
+int build_id_list(char Data[], const fd_set& ReadFds, SOCKET ServerSocket, SOCKET Except = INVALID_SOCKET)
+{
+    // Count first, because COUNT goes at the front of the packet
+    int Count = 0;
+    for (unsigned int i = 0; i < ReadFds.fd_count; i++)
+    {
+        if (ReadFds.fd_array[i] != ServerSocket && ReadFds.fd_array[i] != Except) Count++;
+    }
+    packet_add_data(Data, "COUNT", Count);
+
+    int Number = 1;
+    for (unsigned int i = 0; i < ReadFds.fd_count; i++)
+    {
+        SOCKET Client = ReadFds.fd_array[i];
+        if (Client == ServerSocket || Client == Except) continue;
+
+        char Name[16];
+        snprintf(Name, sizeof(Name), "ID%d", Number++);
+        packet_add_data(Data, Name, (int)Client);
+    }
+    return Count;
+}
+
 void handle_new_client(SOCKET NewClient, const fd_set& ReadFds, SOCKET ServerSocket)
 {
     char Text[64];
@@ -56,22 +81,11 @@ void handle_new_client(SOCKET NewClient, const fd_set& ReadFds, SOCKET ServerSoc
     broadcast_packet(ReadFds, ServerSocket, "WELCOMEMSG", Notice, NewClient);
 
     // 3. Tell the new client who is already here
-    int Count = (int)ReadFds.fd_count - 2;   // minus the server and the new client
-    if (Count <= 0) return;
-
     char Info[MAX_BUFFER_SIZE] = "";
-    packet_add_data(Info, "COUNT", Count);
-    int Number = 1;
-    for (unsigned int i = 0; i < ReadFds.fd_count; i++)
+    if (build_id_list(Info, ReadFds, ServerSocket, NewClient) > 0)
     {
-        SOCKET Other = ReadFds.fd_array[i];
-        if (Other == ServerSocket || Other == NewClient) continue;
-
-        char Name[16];
-        snprintf(Name, sizeof(Name), "ID%d", Number++);
-        packet_add_data(Info, Name, (int)Other);
+        send_packet(NewClient, "WELCOMEINFO", Info);
     }
-    send_packet(NewClient, "WELCOMEINFO", Info);
 }
 
 void handle_chat(SOCKET Sender, const char Data[], const fd_set& ReadFds, SOCKET ServerSocket)
@@ -95,6 +109,29 @@ void handle_chat(SOCKET Sender, const char Data[], const fd_set& ReadFds, SOCKET
     broadcast_packet(ReadFds, ServerSocket, "CHAT", Reply);
 }
 
+// Sends the IDs of everyone connected, including the sender
+void handle_list(SOCKET Sender, const fd_set& ReadFds, SOCKET ServerSocket)
+{
+    char List[MAX_BUFFER_SIZE] = "";
+    build_id_list(List, ReadFds, ServerSocket);
+    send_packet(Sender, "USERLIST", List);
+}
+
+// The help text lives on the server, as the brief requires
+void handle_help(SOCKET Sender)
+{
+    const char HelpText[] =
+        "*** How to use this program ***\n"
+        "  - Show connected user list : /list or /l\n"
+        "  - Show this help menu : /help or /h\n"
+        "  - Otherwise, all the text will be broadcast to all connected clients\n"
+        "*** End of Help ***";
+
+    char Help[MAX_BUFFER_SIZE] = "";
+    packet_add_data(Help, "MSG", HelpText);
+    send_packet(Sender, "HELP", Help);
+}
+
 // Reads the packet ID and calls the matching function
 void handle_packet(SOCKET Sender, const char Packet[], const fd_set& ReadFds, SOCKET ServerSocket)
 {
@@ -105,6 +142,14 @@ void handle_packet(SOCKET Sender, const char Packet[], const fd_set& ReadFds, SO
     if (strcmp(ID, "CHAT") == 0)
     {
         handle_chat(Sender, Data, ReadFds, ServerSocket);
+    }
+    else if (strcmp(ID, "USERLIST") == 0)
+    {
+        handle_list(Sender, ReadFds, ServerSocket);
+    }
+    else if (strcmp(ID, "HELP") == 0)
+    {
+        handle_help(Sender);
     }
 }
 
