@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 
 #define MAX_BUFFER_SIZE 1024
 
@@ -26,3 +27,6 @@ int packet_parser_data(const char Packet[], const char DataName[]);
 // The text value must be the LAST item in the packet.
 int packet_parser_data(const char Packet[], const char DataName[],
     char ReturnData[], int& ReturnSize);
+
+// Takes one complete packet out of buf. Returns false if there isn't one yet.
+bool ExtractPacket(std::string& buf, std::string& packet);

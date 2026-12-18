@@ -3,6 +3,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>   // for inet_pton()
 #include <conio.h>      // for _kbhit() and _getch()
+#include "../Server/Packet.h"
 
 // Link with ws2_32.lib
 #pragma comment(lib, "Ws2_32.lib")

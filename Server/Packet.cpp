@@ -133,3 +133,43 @@ int packet_parser_data(const char Packet[], const char DataName[],
     ReturnSize = Length;
     return 1;
 }
+
+// Takes one complete packet out of buf. Returns false if there isn't one yet.
+bool ExtractPacket(std::string& buf, std::string& packet)
+{
+    while (true)
+    {
+        // Throw away anything before the first <
+        size_t start = buf.find('<');
+        if (start == std::string::npos) { buf.clear(); return false; }
+        buf.erase(0, start);
+
+        // Wait until the ID and length have arrived
+        size_t sp = buf.find(' ');
+        if (sp == std::string::npos || buf.size() < sp + 5) return false;
+
+        // Read the 3-digit length
+        int len = 0;
+        bool valid = (buf[sp + 4] == ' ');
+        for (int i = 1; i <= 3; i++)
+        {
+            char c = buf[sp + i];
+            if (c < '0' || c > '9') { valid = false; break; }
+            len = len * 10 + (c - '0');
+        }
+
+        if (valid)
+        {
+            size_t total = sp + 5 + len + 1;
+            if (buf.size() < total) return false;   // wait for the rest
+            if (buf[total - 1] == '>')
+            {
+                packet = buf.substr(0, total);
+                buf.erase(0, total);
+                return true;
+            }
+        }
+
+        buf.erase(0, 1);   // bad packet, try the next <
+    }
+}
