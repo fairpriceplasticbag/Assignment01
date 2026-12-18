@@ -114,8 +114,14 @@ int main(int argc, char** argv)
                     }
                     else
                     {
-                        // Echo the message back
-                        send(TempFds.fd_array[Index], Message, Return, 0);
+                        // Broadcast the message to every connected client
+                        for (unsigned int i = 0; i < ReadFds.fd_count; i++)
+                        {
+                            if (ReadFds.fd_array[i] != ServerSocket)
+                            {
+                                send(ReadFds.fd_array[i], Message, Return, 0);
+                            }
+                        }
                     }
                 }
             }
