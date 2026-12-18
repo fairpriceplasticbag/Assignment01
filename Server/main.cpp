@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <winsock2.h>
+#include "Packet.h"
 
 // Link with ws2_32.lib
 #pragma comment(lib, "Ws2_32.lib")
@@ -11,6 +12,16 @@
 
 int main(int argc, char** argv)
 {
+
+    // TEMPORARY TEST
+    char TestBuffer[MAX_BUFFER_SIZE] = "";
+    packet_add_data(TestBuffer, "ATT", 65);
+    packet_add_data(TestBuffer, "DEF", 50);
+    packet_add_data(TestBuffer, "DEX", 60);
+    packet_add_data(TestBuffer, "HP", 92);
+    int TestLength = packet_add_data(TestBuffer, "MSG", "Your Status");
+    printf("%s\nLength: %d\n", TestBuffer, TestLength);
+
     int Port = PORT_NUMBER;
     WSADATA WsaData;
     SOCKET ServerSocket;
