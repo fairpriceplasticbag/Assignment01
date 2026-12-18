@@ -27,13 +27,22 @@ bool send_packet(SOCKET Server, const char ID[], const char Data[])
     return send(Server, Packet, Length, 0) != SOCKET_ERROR;
 }
 
+// Removes spaces from the front and back
+std::string trim(const std::string& Text)
+{
+    size_t First = Text.find_first_not_of(' ');
+    if (First == std::string::npos) return "";
+    size_t Last = Text.find_last_not_of(' ');
+    return Text.substr(First, Last - First + 1);
+}
+
 // Splits "160 hello there" into the ID and the message, then sends them
 bool send_whisper(SOCKET Server, const std::string& Rest)
 {
     size_t Space = Rest.find(' ');
     std::string IDText = Rest.substr(0, Space);
     std::string Text;
-    if (Space != std::string::npos) Text = Rest.substr(Space + 1);
+    if (Space != std::string::npos) Text = trim(Rest.substr(Space + 1));
 
     // Anything that isn't a plain number becomes 0, which the server rejects
     int ToID = 0;
@@ -52,7 +61,7 @@ bool handle_input(SOCKET Server, const char Input[])
     if (Input[0] != '/')
     {
         char Data[MAX_BUFFER_SIZE] = "";
-        packet_add_data(Data, "MSG", Input);
+        packet_add_data(Data, "MSG", trim(Input).c_str());
         return send_packet(Server, "CHAT", Data);
     }
 
@@ -61,7 +70,7 @@ bool handle_input(SOCKET Server, const char Input[])
     size_t Space = Line.find(' ');
     std::string Command = Line.substr(0, Space);
     std::string Rest;
-    if (Space != std::string::npos) Rest = Line.substr(Space + 1);
+    if (Space != std::string::npos) Rest = trim(Line.substr(Space + 1));
 
     // _stricmp ignores upper and lower case, so /LIST works too
     if (_stricmp(Command.c_str(), "/whisper") == 0 || _stricmp(Command.c_str(), "/w") == 0)
@@ -229,9 +238,14 @@ int main()
         if (_kbhit())
         {
             // A key was pressed
-            char Key = (char)_getch();
+            int Key = _getch();
 
-            if (Key == '\n' || Key == '\r')
+            if (Key == 0 || Key == 0xE0)
+            {
+                // Arrow and function keys send two codes, so throw away the second
+                _getch();
+            }
+            else if (Key == '\n' || Key == '\r')
             {
                 // Enter pressed: work out what was typed and send it
                 putchar('\n');
@@ -246,11 +260,20 @@ int main()
                     return 1;
                 }
             }
-            else if (MessageLen < MAX_TYPING)
+            else if (Key == '\b')
             {
-                // Normal key: show it and keep it
+                // Backspace: go back, cover the letter with a space, go back again
+                if (MessageLen > 0)
+                {
+                    MessageLen--;
+                    printf("\b \b");
+                }
+            }
+            else if (Key >= 32 && Key != 127 && MessageLen < MAX_TYPING)
+            {
+                // Normal key: show it and keep it. Codes below 32 (Tab, Esc) are ignored.
                 putchar(Key);
-                Message[MessageLen] = Key;
+                Message[MessageLen] = (char)Key;
                 MessageLen++;
             }
         }
@@ -295,7 +318,10 @@ int main()
                     WSACleanup();
                     return 0;
                 }
-                printf("[%d]> ", MyID);
+
+                // Show the prompt again, plus anything the user was halfway through typing
+                Message[MessageLen] = '\0';
+                printf("[%d]> %s", MyID, Message);
             }
         }
     }
