@@ -17,3 +17,12 @@ int packet_encode(char Packet[], const int MaxBufferSize,
 int packet_decode(const char Packet[],
     char PacketID[], int& PacketIDLength,
     char PacketData[], int& PacketDataLength);
+
+// Gets a number, e.g. HP=92. Returns 0 if not found.
+int packet_parser_data(const char Packet[], const char DataName[]);
+
+// Gets text, e.g. MSG="hi". Returns 1 if found, 0 if not.
+// ReturnSize: pass in the buffer size, comes back as the text length.
+// The text value must be the LAST item in the packet.
+int packet_parser_data(const char Packet[], const char DataName[],
+    char ReturnData[], int& ReturnSize);

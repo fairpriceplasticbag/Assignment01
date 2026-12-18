@@ -13,25 +13,6 @@
 int main(int argc, char** argv)
 {
 
-    // TEMPORARY TEST
-    char TestBuffer[MAX_BUFFER_SIZE] = "";
-    packet_add_data(TestBuffer, "ATT", 65);
-    packet_add_data(TestBuffer, "DEF", 50);
-    packet_add_data(TestBuffer, "DEX", 60);
-    packet_add_data(TestBuffer, "HP", 92);
-    int TestLength = packet_add_data(TestBuffer, "MSG", "Your Status");
-    printf("%s\nLength: %d\n", TestBuffer, TestLength);
-
-    char TestPacket[MAX_BUFFER_SIZE];
-    int PacketLength = packet_encode(TestPacket, MAX_BUFFER_SIZE, "CHRSTA", TestBuffer, TestLength);
-    printf("%s\nPacket length: %d\n", TestPacket, PacketLength);
-
-    char TestID[MAX_BUFFER_SIZE];
-    char TestData[MAX_BUFFER_SIZE];
-    int IDLength = 0, DataLength = 0;
-    int Result = packet_decode(TestPacket, TestID, IDLength, TestData, DataLength);
-    printf("Result: %d, ID: %s, Data: %s\n", Result, TestID, TestData);
-
     int Port = PORT_NUMBER;
     WSADATA WsaData;
     SOCKET ServerSocket;

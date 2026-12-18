@@ -1,6 +1,7 @@
 #include "Packet.h"
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 // Adds Text to the end of Buffer, with a space between items
 static int append_text(char Buffer[], const char Text[])
@@ -85,4 +86,50 @@ int packet_decode(const char Packet[],
     PacketData[DataLength] = '\0';
     PacketDataLength = DataLength;
     return DataLength;
+}
+
+// Finds NAME= and returns a pointer to what comes after it
+static const char* find_value(const char Packet[], const char DataName[])
+{
+    size_t NameLength = strlen(DataName);
+    if (NameLength == 0) return nullptr;
+
+    const char* Found = Packet;
+    while ((Found = strstr(Found, DataName)) != nullptr)
+    {
+        // Must be a whole name, so "ID" doesn't match inside "TOID"
+        bool IsStart = (Found == Packet || Found[-1] == ' ');
+        if (IsStart && Found[NameLength] == '=')
+        {
+            return Found + NameLength + 1;
+        }
+        Found++;
+    }
+    return nullptr;
+}
+
+int packet_parser_data(const char Packet[], const char DataName[])
+{
+    const char* Value = find_value(Packet, DataName);
+    if (Value == nullptr) return 0;
+    return atoi(Value);
+}
+
+int packet_parser_data(const char Packet[], const char DataName[],
+    char ReturnData[], int& ReturnSize)
+{
+    const char* Value = find_value(Packet, DataName);
+    if (Value == nullptr || Value[0] != '"' || ReturnSize <= 0) return 0;
+
+    Value++;                                // skip the opening quote
+    const char* End = strrchr(Value, '"');  // the last quote
+    if (End == nullptr) return 0;
+
+    int Length = (int)(End - Value);
+    if (Length >= ReturnSize) Length = ReturnSize - 1;   // cut to fit
+
+    memcpy(ReturnData, Value, Length);
+    ReturnData[Length] = '\0';
+    ReturnSize = Length;
+    return 1;
 }
