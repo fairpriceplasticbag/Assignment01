@@ -2,10 +2,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <winsock2.h>
-#include "Packet.h"
 #include <map>
 #include <string>
-
+#include "Packet.h"
 
 // Link with ws2_32.lib
 #pragma comment(lib, "Ws2_32.lib")
@@ -25,16 +24,54 @@ bool send_packet(SOCKET Target, const char ID[], const char Data[])
     return send(Target, Packet, Length, 0) != SOCKET_ERROR;
 }
 
-// Sends a packet to every client
-void broadcast_packet(const fd_set& ReadFds, SOCKET ServerSocket, const char ID[], const char Data[])
+// Sends a packet to every client, optionally skipping one
+void broadcast_packet(const fd_set& ReadFds, SOCKET ServerSocket, const char ID[], const char Data[],
+    SOCKET Except = INVALID_SOCKET)
 {
     for (unsigned int i = 0; i < ReadFds.fd_count; i++)
     {
-        if (ReadFds.fd_array[i] != ServerSocket)
+        SOCKET Target = ReadFds.fd_array[i];
+        if (Target != ServerSocket && Target != Except)
         {
-            send_packet(ReadFds.fd_array[i], ID, Data);
+            send_packet(Target, ID, Data);
         }
     }
+}
+
+void handle_new_client(SOCKET NewClient, const fd_set& ReadFds, SOCKET ServerSocket)
+{
+    char Text[64];
+
+    // 1. Welcome the new client and tell it its ID
+    char Welcome[MAX_BUFFER_SIZE] = "";
+    snprintf(Text, sizeof(Text), "Welcome! Your ID is %d", (int)NewClient);
+    packet_add_data(Welcome, "ID", (int)NewClient);
+    packet_add_data(Welcome, "MSG", Text);
+    send_packet(NewClient, "WELCOMEMSG", Welcome);
+
+    // 2. Tell everyone else
+    char Notice[MAX_BUFFER_SIZE] = "";
+    snprintf(Text, sizeof(Text), "New connection! ID is %d", (int)NewClient);
+    packet_add_data(Notice, "MSG", Text);
+    broadcast_packet(ReadFds, ServerSocket, "WELCOMEMSG", Notice, NewClient);
+
+    // 3. Tell the new client who is already here
+    int Count = (int)ReadFds.fd_count - 2;   // minus the server and the new client
+    if (Count <= 0) return;
+
+    char Info[MAX_BUFFER_SIZE] = "";
+    packet_add_data(Info, "COUNT", Count);
+    int Number = 1;
+    for (unsigned int i = 0; i < ReadFds.fd_count; i++)
+    {
+        SOCKET Other = ReadFds.fd_array[i];
+        if (Other == ServerSocket || Other == NewClient) continue;
+
+        char Name[16];
+        snprintf(Name, sizeof(Name), "ID%d", Number++);
+        packet_add_data(Info, Name, (int)Other);
+    }
+    send_packet(NewClient, "WELCOMEINFO", Info);
 }
 
 void handle_chat(SOCKET Sender, const char Data[], const fd_set& ReadFds, SOCKET ServerSocket)
@@ -73,13 +110,10 @@ void handle_packet(SOCKET Sender, const char Packet[], const fd_set& ReadFds, SO
 
 int main(int argc, char** argv)
 {
-
     int Port = PORT_NUMBER;
     WSADATA WsaData;
     SOCKET ServerSocket;
     SOCKADDR_IN ServerAddr;
-    unsigned int Index;
-    int ClientLen = sizeof(SOCKADDR_IN);
     SOCKET ClientSocket;
     SOCKADDR_IN ClientAddr;
     fd_set ReadFds, TempFds;
@@ -141,58 +175,46 @@ int main(int argc, char** argv)
             printf("select() error\n");
             return 1;
         }
+        if (0 == Return) continue;   // timeout, nothing happened
 
-        if (0 == Return)
+        for (unsigned int Index = 0; Index < TempFds.fd_count; Index++)
         {
-            printf("Select returned timeout.\n");
-        }
-        else
-        {
-            for (Index = 0; Index < TempFds.fd_count; Index++)
+            SOCKET Current = TempFds.fd_array[Index];
+
+            if (Current == ServerSocket)
             {
-                if (TempFds.fd_array[Index] == ServerSocket)
+                // New client connecting
+                int ClientLen = sizeof(ClientAddr);
+                ClientSocket = accept(ServerSocket, (SOCKADDR*)&ClientAddr, &ClientLen);
+                if (INVALID_SOCKET == ClientSocket) continue;
+
+                FD_SET(ClientSocket, &ReadFds);
+                printf("New Client Accepted : Socket Handle [%d]\n", (int)ClientSocket);
+                handle_new_client(ClientSocket, ReadFds, ServerSocket);
+            }
+            else
+            {
+                // Existing client sent something
+                Return = recv(Current, Message, BUFSIZE, 0);
+                if (Return <= 0)
                 {
-                    // New client connecting
-                    ClientSocket = accept(ServerSocket, (SOCKADDR*)&ClientAddr, &ClientLen);
-                    FD_SET(ClientSocket, &ReadFds);
-                    printf("New Client Accepted : Socket Handle [%d]\n", (int)ClientSocket);
+                    // 0 = closed normally, below 0 = error
+                    printf("Connection closed : Socket Handle [%d]\n", (int)Current);
+                    closesocket(Current);
+                    FD_CLR(Current, &ReadFds);
+                    RecvBuffers.erase(Current);
                 }
                 else
                 {
-                    // Existing client sent something
-                    Return = recv(TempFds.fd_array[Index], Message, BUFSIZE, 0);
-                    if (0 == Return)
+                    // Store the data, then handle every complete packet
+                    RecvBuffers[Current].append(Message, Return);
+                    std::string Packet;
+                    while (ExtractPacket(RecvBuffers[Current], Packet))
                     {
-                        // Client closed the connection
-                        closesocket(TempFds.fd_array[Index]);
-                        printf("Connection closed : Socket Handle [%d]\n", (int)TempFds.fd_array[Index]);
-                        FD_CLR(TempFds.fd_array[Index], &ReadFds);
-                        RecvBuffers.erase(TempFds.fd_array[Index]);
-                    }
-                    else if (0 > Return)
-                    {
-                        // recv() error
-                        closesocket(TempFds.fd_array[Index]);
-                        printf("Exceptional error : Socket Handle [%d]\n", (int)TempFds.fd_array[Index]);
-                        FD_CLR(TempFds.fd_array[Index], &ReadFds);
-                        RecvBuffers.erase(TempFds.fd_array[Index]);
-                    }
-                    else
-                    {
-                        // Store the data, then handle every complete packet
-                        SOCKET Sender = TempFds.fd_array[Index];
-                        RecvBuffers[Sender].append(Message, Return);
-                        std::string Packet;
-                        while (ExtractPacket(RecvBuffers[Sender], Packet))
-                        {
-                            handle_packet(Sender, Packet.c_str(), ReadFds, ServerSocket);
-                        }
+                        handle_packet(Current, Packet.c_str(), ReadFds, ServerSocket);
                     }
                 }
             }
         }
     }
-
-    WSACleanup();
-    return 0;
 }
