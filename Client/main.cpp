@@ -15,7 +15,8 @@
 #define IP_ADDRESS "127.0.0.1"   // this same PC
 #define MAX_TYPING 400
 
-int MyID = 0;   // set when the server welcomes us
+int MyID = 0;           // set when the server welcomes us
+bool HasQuit = false;   // set when the server confirms /quit
 
 // Wraps Data into a packet and sends it to the server
 bool send_packet(SOCKET Server, const char ID[], const char Data[])
@@ -74,6 +75,10 @@ bool handle_input(SOCKET Server, const char Input[])
     if (_stricmp(Command.c_str(), "/help") == 0 || _stricmp(Command.c_str(), "/h") == 0)
     {
         return send_packet(Server, "HELP", "");
+    }
+    if (_stricmp(Command.c_str(), "/quit") == 0 || _stricmp(Command.c_str(), "/q") == 0)
+    {
+        return send_packet(Server, "QUIT", "");
     }
 
     printf(" Unknown command. Type /help to see the commands.\n[%d]> ", MyID);
@@ -153,6 +158,20 @@ void handle_packet(const char Packet[])
     {
         packet_parser_data(Data, "MSG", Text, TextSize);
         printf("\n%s\n", Text);
+    }
+    else if (strcmp(ID, "QUIT") == 0)
+    {
+        int LeftID = packet_parser_data(Data, "ID");
+        if (LeftID != 0)
+        {
+            printf("\n [%d] has left.\n", LeftID);
+        }
+        else
+        {
+            packet_parser_data(Data, "RESULT", Text, TextSize);
+            printf("\n QUIT: \"%s\"\n", Text);
+            if (strcmp(Text, "SUCCESS") == 0) HasQuit = true;
+        }
     }
 }
 
@@ -269,6 +288,12 @@ int main()
                 while (ExtractPacket(RecvBuffer, Packet))
                 {
                     handle_packet(Packet.c_str());
+                }
+                if (HasQuit)
+                {
+                    closesocket(ConnectSocket);
+                    WSACleanup();
+                    return 0;
                 }
                 printf("[%d]> ", MyID);
             }

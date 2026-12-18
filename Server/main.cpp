@@ -167,6 +167,7 @@ void handle_help(SOCKET Sender)
         "  - Send direct message to one user : /whisper [SessionID] Message or /w [SessionID] Message\n"
         "  - Show connected user list : /list or /l\n"
         "  - Show this help menu : /help or /h\n"
+        "  - Quit and close the connection : /quit or /q\n"
         "  - Otherwise, all the text will be broadcast to all connected clients\n"
         "*** End of Help ***";
 
@@ -175,12 +176,27 @@ void handle_help(SOCKET Sender)
     send_packet(Sender, "HELP", Help);
 }
 
-// Reads the packet ID and calls the matching function
-void handle_packet(SOCKET Sender, const char Packet[], const fd_set& ReadFds, SOCKET ServerSocket)
+// Closes one client's connection and tells everyone else it has left.
+// Used for /quit and also when a client window is simply closed.
+void disconnect_client(SOCKET Client, fd_set& ReadFds, SOCKET ServerSocket)
+{
+    printf("Connection closed : Socket Handle [%d]\n", (int)Client);
+    closesocket(Client);
+    FD_CLR(Client, &ReadFds);
+    RecvBuffers.erase(Client);
+
+    char Data[MAX_BUFFER_SIZE] = "";
+    packet_add_data(Data, "ID", (int)Client);
+    broadcast_packet(ReadFds, ServerSocket, "QUIT", Data);
+}
+
+// Reads the packet ID and calls the matching function.
+// Returns false if the client asked to quit.
+bool handle_packet(SOCKET Sender, const char Packet[], const fd_set& ReadFds, SOCKET ServerSocket)
 {
     char ID[MAX_BUFFER_SIZE], Data[MAX_BUFFER_SIZE];
     int IDLength = 0, DataLength = 0;
-    if (packet_decode(Packet, ID, IDLength, Data, DataLength) < 0) return;
+    if (packet_decode(Packet, ID, IDLength, Data, DataLength) < 0) return true;
 
     if (strcmp(ID, "CHAT") == 0)
     {
@@ -198,6 +214,12 @@ void handle_packet(SOCKET Sender, const char Packet[], const fd_set& ReadFds, SO
     {
         handle_help(Sender);
     }
+    else if (strcmp(ID, "QUIT") == 0)
+    {
+        send_packet(Sender, "QUIT", "RESULT=\"SUCCESS\"");
+        return false;
+    }
+    return true;
 }
 
 int main(int argc, char** argv)
@@ -291,20 +313,19 @@ int main(int argc, char** argv)
                 if (Return <= 0)
                 {
                     // 0 = closed normally, below 0 = error
-                    printf("Connection closed : Socket Handle [%d]\n", (int)Current);
-                    closesocket(Current);
-                    FD_CLR(Current, &ReadFds);
-                    RecvBuffers.erase(Current);
+                    disconnect_client(Current, ReadFds, ServerSocket);
                 }
                 else
                 {
                     // Store the data, then handle every complete packet
                     RecvBuffers[Current].append(Message, Return);
                     std::string Packet;
-                    while (ExtractPacket(RecvBuffers[Current], Packet))
+                    bool Staying = true;
+                    while (Staying && ExtractPacket(RecvBuffers[Current], Packet))
                     {
-                        handle_packet(Current, Packet.c_str(), ReadFds, ServerSocket);
+                        Staying = handle_packet(Current, Packet.c_str(), ReadFds, ServerSocket);
                     }
+                    if (!Staying) disconnect_client(Current, ReadFds, ServerSocket);
                 }
             }
         }
