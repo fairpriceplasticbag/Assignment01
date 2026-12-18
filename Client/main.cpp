@@ -12,6 +12,34 @@
 #define PORT_NUMBER 7890
 #define IP_ADDRESS "127.0.0.1"   // this same PC
 
+#define MAX_TYPING 400
+
+// Prints a packet from the server
+void handle_packet(const char Packet[])
+{
+    char ID[MAX_BUFFER_SIZE], Data[MAX_BUFFER_SIZE];
+    int IDLength = 0, DataLength = 0;
+    if (packet_decode(Packet, ID, IDLength, Data, DataLength) < 0) return;
+
+    char Text[MAX_BUFFER_SIZE] = "";
+    int TextSize = MAX_BUFFER_SIZE;
+
+    if (strcmp(ID, "CHAT") == 0)
+    {
+        int From = packet_parser_data(Data, "FROM");
+        if (From != 0)
+        {
+            packet_parser_data(Data, "MSG", Text, TextSize);
+            printf("\n CHAT: [%d] \"%s\"\n", From, Text);
+        }
+        else
+        {
+            packet_parser_data(Data, "RESULT", Text, TextSize);
+            printf("\n CHAT SEND: \"%s\"\n", Text);
+        }
+    }
+}
+
 int main(int argc, char** argv)
 {
     int Port = PORT_NUMBER;
@@ -63,6 +91,8 @@ int main(int argc, char** argv)
     memset(Message, '\0', BUFSIZE);
     MessageLen = 0;
 
+    std::string RecvBuffer;
+
     while (1)
     {
         if (_kbhit())
@@ -74,10 +104,14 @@ int main(int argc, char** argv)
             {
                 // Enter pressed: send the message
                 putchar('\n');
-                MessageLen++;
-                Message[MessageLen] = '\0';
+                Message[MessageLen] = '\0';   // replace the Enter key
 
-                Return = send(ConnectSocket, Message, MessageLen, 0);
+                char Data[MAX_BUFFER_SIZE] = "";
+                char Packet[MAX_BUFFER_SIZE];
+                packet_add_data(Data, "MSG", Message);
+                int PacketLength = packet_encode(Packet, MAX_BUFFER_SIZE, "CHAT", Data, (int)strlen(Data));
+
+                Return = send(ConnectSocket, Packet, PacketLength, 0);
                 if (Return == SOCKET_ERROR)
                 {
                     printf("send failed: %d\n", WSAGetLastError());
@@ -85,7 +119,6 @@ int main(int argc, char** argv)
                     WSACleanup();
                     return 1;
                 }
-                printf("Bytes Sent: %d\n", Return);
 
                 MessageLen = 0;
                 memset(Message, '\0', BUFSIZE);
@@ -93,8 +126,11 @@ int main(int argc, char** argv)
             else
             {
                 // Normal key: show it and keep it
-                putchar(Message[MessageLen]);
-                MessageLen++;
+                if (MessageLen < MAX_TYPING)
+                {
+                    putchar(Message[MessageLen]);
+                    MessageLen++;
+                }
             }
         }
         else
@@ -114,8 +150,8 @@ int main(int argc, char** argv)
             }
             else if (0 < Return)
             {
-                memset(Message, '\0', BUFSIZE);
-                Return = recv(ConnectSocket, Message, BUFSIZE - 1, 0);
+                char RecvData[BUFSIZE];
+                Return = recv(ConnectSocket, RecvData, BUFSIZE, 0);
                 if (0 > Return)
                 {
                     printf("Exceptional error : Socket Handle [%d]\n", (int)ConnectSocket);
@@ -132,8 +168,12 @@ int main(int argc, char** argv)
                 }
                 else
                 {
-                    printf("Bytes received : %d\n", Return);
-                    printf("Message received : %s\n", Message);
+                    RecvBuffer.append(RecvData, Return);
+                    std::string Packet;
+                    while (ExtractPacket(RecvBuffer, Packet))
+                    {
+                        handle_packet(Packet.c_str());
+                    }
                     printf("enter messages : ");
                 }
             }

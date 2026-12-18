@@ -3,12 +3,73 @@
 #include <string.h>
 #include <winsock2.h>
 #include "Packet.h"
+#include <map>
+#include <string>
+
 
 // Link with ws2_32.lib
 #pragma comment(lib, "Ws2_32.lib")
 
 #define BUFSIZE 1024
 #define PORT_NUMBER 7890
+
+// Unfinished incoming data for each client
+std::map<SOCKET, std::string> RecvBuffers;
+
+// Wraps Data into a packet and sends it to one client
+bool send_packet(SOCKET Target, const char ID[], const char Data[])
+{
+    char Packet[MAX_BUFFER_SIZE];
+    int Length = packet_encode(Packet, MAX_BUFFER_SIZE, ID, Data, (int)strlen(Data));
+    if (Length < 0) return false;
+    return send(Target, Packet, Length, 0) != SOCKET_ERROR;
+}
+
+// Sends a packet to every client
+void broadcast_packet(const fd_set& ReadFds, SOCKET ServerSocket, const char ID[], const char Data[])
+{
+    for (unsigned int i = 0; i < ReadFds.fd_count; i++)
+    {
+        if (ReadFds.fd_array[i] != ServerSocket)
+        {
+            send_packet(ReadFds.fd_array[i], ID, Data);
+        }
+    }
+}
+
+void handle_chat(SOCKET Sender, const char Data[], const fd_set& ReadFds, SOCKET ServerSocket)
+{
+    char Text[MAX_BUFFER_SIZE] = "";
+    int TextSize = MAX_BUFFER_SIZE;
+    if (!packet_parser_data(Data, "MSG", Text, TextSize) || TextSize == 0)
+    {
+        send_packet(Sender, "CHAT", "RESULT=\"FAIL EMPTYMESSAGE\"");
+        return;
+    }
+
+    char Reply[MAX_BUFFER_SIZE] = "";
+    packet_add_data(Reply, "FROM", (int)Sender);
+    int Length = packet_add_data(Reply, "MSG", Text);
+    if (Length < 0 || Length > 999)
+    {
+        send_packet(Sender, "CHAT", "RESULT=\"ERROR\"");
+        return;
+    }
+    broadcast_packet(ReadFds, ServerSocket, "CHAT", Reply);
+}
+
+// Reads the packet ID and calls the matching function
+void handle_packet(SOCKET Sender, const char Packet[], const fd_set& ReadFds, SOCKET ServerSocket)
+{
+    char ID[MAX_BUFFER_SIZE], Data[MAX_BUFFER_SIZE];
+    int IDLength = 0, DataLength = 0;
+    if (packet_decode(Packet, ID, IDLength, Data, DataLength) < 0) return;
+
+    if (strcmp(ID, "CHAT") == 0)
+    {
+        handle_chat(Sender, Data, ReadFds, ServerSocket);
+    }
+}
 
 int main(int argc, char** argv)
 {
@@ -106,6 +167,7 @@ int main(int argc, char** argv)
                         closesocket(TempFds.fd_array[Index]);
                         printf("Connection closed : Socket Handle [%d]\n", (int)TempFds.fd_array[Index]);
                         FD_CLR(TempFds.fd_array[Index], &ReadFds);
+                        RecvBuffers.erase(TempFds.fd_array[Index]);
                     }
                     else if (0 > Return)
                     {
@@ -113,16 +175,17 @@ int main(int argc, char** argv)
                         closesocket(TempFds.fd_array[Index]);
                         printf("Exceptional error : Socket Handle [%d]\n", (int)TempFds.fd_array[Index]);
                         FD_CLR(TempFds.fd_array[Index], &ReadFds);
+                        RecvBuffers.erase(TempFds.fd_array[Index]);
                     }
                     else
                     {
-                        // Broadcast the message to every connected client
-                        for (unsigned int i = 0; i < ReadFds.fd_count; i++)
+                        // Store the data, then handle every complete packet
+                        SOCKET Sender = TempFds.fd_array[Index];
+                        RecvBuffers[Sender].append(Message, Return);
+                        std::string Packet;
+                        while (ExtractPacket(RecvBuffers[Sender], Packet))
                         {
-                            if (ReadFds.fd_array[i] != ServerSocket)
-                            {
-                                send(ReadFds.fd_array[i], Message, Return, 0);
-                            }
+                            handle_packet(Sender, Packet.c_str(), ReadFds, ServerSocket);
                         }
                     }
                 }
