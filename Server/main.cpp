@@ -109,6 +109,48 @@ void handle_chat(SOCKET Sender, const char Data[], const fd_set& ReadFds, SOCKET
     broadcast_packet(ReadFds, ServerSocket, "CHAT", Reply);
 }
 
+// Checks that an ID belongs to a connected client
+bool is_connected(int ID, const fd_set& ReadFds, SOCKET ServerSocket)
+{
+    for (unsigned int i = 0; i < ReadFds.fd_count; i++)
+    {
+        if ((int)ReadFds.fd_array[i] == ID && ReadFds.fd_array[i] != ServerSocket) return true;
+    }
+    return false;
+}
+
+// Sends a private message to one client, then tells the sender the result
+void handle_whisper(SOCKET Sender, const char Data[], const fd_set& ReadFds, SOCKET ServerSocket)
+{
+    int ToID = packet_parser_data(Data, "TO");
+    if (ToID <= 0 || !is_connected(ToID, ReadFds, ServerSocket))
+    {
+        send_packet(Sender, "WHISPER", "RESULT=\"FAIL INVALIDID\"");
+        return;
+    }
+
+    char Text[MAX_BUFFER_SIZE] = "";
+    int TextSize = MAX_BUFFER_SIZE;
+    if (!packet_parser_data(Data, "MSG", Text, TextSize) || TextSize == 0)
+    {
+        send_packet(Sender, "WHISPER", "RESULT=\"FAIL EMPTYMESSAGE\"");
+        return;
+    }
+
+    char Whisper[MAX_BUFFER_SIZE] = "";
+    packet_add_data(Whisper, "FROM", (int)Sender);
+    packet_add_data(Whisper, "TO", ToID);
+    int Length = packet_add_data(Whisper, "MSG", Text);
+
+    // send_packet returns false if the packet is too long or sending fails
+    if (Length < 0 || !send_packet((SOCKET)ToID, "WHISPER", Whisper))
+    {
+        send_packet(Sender, "WHISPER", "RESULT=\"ERROR\"");
+        return;
+    }
+    send_packet(Sender, "WHISPER", "RESULT=\"SUCCESS\"");
+}
+
 // Sends the IDs of everyone connected, including the sender
 void handle_list(SOCKET Sender, const fd_set& ReadFds, SOCKET ServerSocket)
 {
@@ -122,6 +164,7 @@ void handle_help(SOCKET Sender)
 {
     const char HelpText[] =
         "*** How to use this program ***\n"
+        "  - Send direct message to one user : /whisper [SessionID] Message or /w [SessionID] Message\n"
         "  - Show connected user list : /list or /l\n"
         "  - Show this help menu : /help or /h\n"
         "  - Otherwise, all the text will be broadcast to all connected clients\n"
@@ -142,6 +185,10 @@ void handle_packet(SOCKET Sender, const char Packet[], const fd_set& ReadFds, SO
     if (strcmp(ID, "CHAT") == 0)
     {
         handle_chat(Sender, Data, ReadFds, ServerSocket);
+    }
+    else if (strcmp(ID, "WHISPER") == 0)
+    {
+        handle_whisper(Sender, Data, ReadFds, ServerSocket);
     }
     else if (strcmp(ID, "USERLIST") == 0)
     {

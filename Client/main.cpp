@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>   // for inet_pton()
@@ -25,6 +26,24 @@ bool send_packet(SOCKET Server, const char ID[], const char Data[])
     return send(Server, Packet, Length, 0) != SOCKET_ERROR;
 }
 
+// Splits "160 hello there" into the ID and the message, then sends them
+bool send_whisper(SOCKET Server, const std::string& Rest)
+{
+    size_t Space = Rest.find(' ');
+    std::string IDText = Rest.substr(0, Space);
+    std::string Text;
+    if (Space != std::string::npos) Text = Rest.substr(Space + 1);
+
+    // Anything that isn't a plain number becomes 0, which the server rejects
+    int ToID = 0;
+    if (IDText.find_first_not_of("0123456789") == std::string::npos) ToID = atoi(IDText.c_str());
+
+    char Data[MAX_BUFFER_SIZE] = "";
+    packet_add_data(Data, "TO", ToID);
+    packet_add_data(Data, "MSG", Text.c_str());
+    return send_packet(Server, "WHISPER", Data);
+}
+
 // Turns what the user typed into a packet. Returns false if sending failed.
 bool handle_input(SOCKET Server, const char Input[])
 {
@@ -36,11 +55,18 @@ bool handle_input(SOCKET Server, const char Input[])
         return send_packet(Server, "CHAT", Data);
     }
 
-    // The command is everything before the first space
-    std::string Command = Input;
-    Command = Command.substr(0, Command.find(' '));
+    // The command is everything before the first space, Rest is what follows it
+    std::string Line = Input;
+    size_t Space = Line.find(' ');
+    std::string Command = Line.substr(0, Space);
+    std::string Rest;
+    if (Space != std::string::npos) Rest = Line.substr(Space + 1);
 
     // _stricmp ignores upper and lower case, so /LIST works too
+    if (_stricmp(Command.c_str(), "/whisper") == 0 || _stricmp(Command.c_str(), "/w") == 0)
+    {
+        return send_whisper(Server, Rest);
+    }
     if (_stricmp(Command.c_str(), "/list") == 0 || _stricmp(Command.c_str(), "/l") == 0)
     {
         return send_packet(Server, "USERLIST", "");
@@ -76,6 +102,20 @@ void handle_packet(const char Packet[])
         {
             packet_parser_data(Data, "RESULT", Text, TextSize);
             printf("\n CHAT SEND: \"%s\"\n", Text);
+        }
+    }
+    else if (strcmp(ID, "WHISPER") == 0)
+    {
+        int From = packet_parser_data(Data, "FROM");
+        if (From != 0)
+        {
+            packet_parser_data(Data, "MSG", Text, TextSize);
+            printf("\n WHISPER FROM %d: %s\n", From, Text);
+        }
+        else
+        {
+            packet_parser_data(Data, "RESULT", Text, TextSize);
+            printf("\n WHISPER SEND: \"%s\"\n", Text);
         }
     }
     else if (strcmp(ID, "WELCOMEMSG") == 0)
